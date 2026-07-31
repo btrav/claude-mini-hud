@@ -133,6 +133,47 @@ rm -f "$HOME/.claude/hud-compact" "$HOME/.claude/hud-streak"
 out=$(echo "$fixture" | CLAUDE_HUD_MODEL=0 bash "$STATUS" 2>/dev/null)
 assert_not_contains "model tag hidden when CLAUDE_HUD_MODEL=0" "$out" "S4.6"
 
+# ── Test 8c: Effort tag abbreviation and toggle ──────────────────────────────
+fixture='{"context_window":{"used_percentage":50},"rate_limits":{"five_hour":{"used_percentage":20}},"cost":{"total_duration_ms":120000},"model":{"display_name":"Opus 4.8"},"effort":{"level":"high"}}'
+out=$(run_status "$fixture")
+assert_contains "effort high → ▴hi" "$out" "▴hi"
+
+fixture='{"context_window":{"used_percentage":50},"rate_limits":{"five_hour":{"used_percentage":20}},"cost":{"total_duration_ms":120000},"model":{"display_name":"Opus 4.8"},"effort":{"level":"xhigh"}}'
+out=$(run_status "$fixture")
+assert_contains "effort xhigh → ▴xh" "$out" "▴xh"
+
+# Absent effort field → no effort tag
+fixture='{"context_window":{"used_percentage":50},"rate_limits":{"five_hour":{"used_percentage":20}},"cost":{"total_duration_ms":120000},"model":{"display_name":"Opus 4.8"}}'
+out=$(run_status "$fixture")
+assert_not_contains "no effort tag when field absent" "$out" "▴"
+
+# Toggle off
+rm -f "$HOME/.claude/hud-compact" "$HOME/.claude/hud-streak"
+fixture='{"context_window":{"used_percentage":50},"rate_limits":{"five_hour":{"used_percentage":20}},"cost":{"total_duration_ms":120000},"model":{"display_name":"Opus 4.8"},"effort":{"level":"high"}}'
+out=$(echo "$fixture" | CLAUDE_HUD_EFFORT=0 bash "$STATUS" 2>/dev/null)
+assert_not_contains "effort tag hidden when CLAUDE_HUD_EFFORT=0" "$out" "▴hi"
+
+# ── Test 8d: Fast mode badge and toggle ──────────────────────────────────────
+fixture='{"context_window":{"used_percentage":50},"rate_limits":{"five_hour":{"used_percentage":20}},"cost":{"total_duration_ms":120000},"model":{"display_name":"Opus 4.8"},"fast_mode":true}'
+out=$(run_status "$fixture")
+assert_contains "fast mode on → ↯" "$out" "↯"
+
+# Fast mode off → no badge
+fixture='{"context_window":{"used_percentage":50},"rate_limits":{"five_hour":{"used_percentage":20}},"cost":{"total_duration_ms":120000},"model":{"display_name":"Opus 4.8"},"fast_mode":false}'
+out=$(run_status "$fixture")
+assert_not_contains "no fast badge when off" "$out" "↯"
+
+# Fast mode absent → no badge
+fixture='{"context_window":{"used_percentage":50},"rate_limits":{"five_hour":{"used_percentage":20}},"cost":{"total_duration_ms":120000},"model":{"display_name":"Opus 4.8"}}'
+out=$(run_status "$fixture")
+assert_not_contains "no fast badge when field absent" "$out" "↯"
+
+# Toggle off
+rm -f "$HOME/.claude/hud-compact" "$HOME/.claude/hud-streak"
+fixture='{"context_window":{"used_percentage":50},"rate_limits":{"five_hour":{"used_percentage":20}},"cost":{"total_duration_ms":120000},"model":{"display_name":"Opus 4.8"},"fast_mode":true}'
+out=$(echo "$fixture" | CLAUDE_HUD_FAST=0 bash "$STATUS" 2>/dev/null)
+assert_not_contains "fast badge hidden when CLAUDE_HUD_FAST=0" "$out" "↯"
+
 # ── Test 9: State file includes session_id (10th col) ────────────────────────
 fixture='{"session_id":"abc-123","context_window":{"used_percentage":42},"rate_limits":{"five_hour":{"used_percentage":10}},"cost":{"total_duration_ms":300000},"model":{"display_name":"Claude"}}'
 run_status "$fixture" >/dev/null

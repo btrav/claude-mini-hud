@@ -53,6 +53,13 @@ ctx_pct=${ctx_pct:-0}; rate_used=${rate_used:-0}; duration_ms=${duration_ms:-0}
 lines_added=${lines_added:-0}; lines_removed=${lines_removed:-0}
 rate_resets_at=${rate_resets_at:-0}; session_id=${session_id:-""}
 
+# Effort level is pulled separately: it can be absent (empty), and an empty
+# field inside the tab-delimited read above would collapse and shift columns.
+effort_level=$(echo "$input" | jq -r '.effort.level // ""' 2>/dev/null)
+effort_level=${effort_level:-""}
+fast_mode=$(echo "$input" | jq -r '.fast_mode // false' 2>/dev/null)
+fast_mode=${fast_mode:-false}
+
 # ── Derived values ───────────────────────────────────────────────────────────
 rate_remaining=$(( 100 - rate_used ))
 (( rate_remaining < 0 )) && rate_remaining=0
@@ -208,11 +215,34 @@ if [[ "${CLAUDE_HUD_MODEL:-1}" == "1" && -n "$model_name" ]]; then
   model_str=" ${C_DIM}·${C_RESET} ${C_DIM}${model_tier}${model_ver}${C_RESET}"
 fi
 
+# ── Effort tag ────────────────────────────────────────────────────────────────
+# Shows reasoning effort level (low/medium/high/xhigh/max). The effort field is
+# absent when the current model doesn't support it. Set CLAUDE_HUD_EFFORT=0 to hide.
+effort_str=""
+if [[ "${CLAUDE_HUD_EFFORT:-1}" == "1" && -n "$effort_level" ]]; then
+  case "$effort_level" in
+    low)    effort_abbr="lo" ;;
+    medium) effort_abbr="md" ;;
+    high)   effort_abbr="hi" ;;
+    xhigh)  effort_abbr="xh" ;;
+    max)    effort_abbr="mx" ;;
+    *)      effort_abbr="${effort_level:0:2}" ;;
+  esac
+  effort_str=" ${C_DIM}·${C_RESET} ${C_DIM}▴${effort_abbr}${C_RESET}"
+fi
+
+# ── Fast mode tag ─────────────────────────────────────────────────────────────
+# Shows ↯ when fast mode is on (.fast_mode). Set CLAUDE_HUD_FAST=0 to hide.
+fast_str=""
+if [[ "${CLAUDE_HUD_FAST:-1}" == "1" && "$fast_mode" == "true" ]]; then
+  fast_str=" ${C_DIM}·${C_RESET} ${C_DIM}↯${C_RESET}"
+fi
+
 # ── Cache state for claude-hud-share and Stop hook ───────────────────────────
-printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
   "$ctx_pct" "$rate_remaining" "$duration_ms" \
   "$lines_added" "$lines_removed" "$s_count" \
-  "$now" "${model_name}" "$compact_count" "$session_id" \
+  "$now" "${model_name}" "$compact_count" "$session_id" "$effort_level" \
   > "$HOME/.claude/hud-state.tsv" 2>/dev/null
 
 # ── Rate limit notification ──────────────────────────────────────────────────
@@ -233,5 +263,5 @@ if [[ "${CLAUDE_HUD_NOTIFY:-1}" == "1" ]]; then
 fi
 
 # ── Output ────────────────────────────────────────────────────────────────────
-out="${callsign_str} ${ctx_bar} ${ctx_num_color}${ctx_pct_str}${C_RESET} ${C_DIM}·${C_RESET} ${bat_color}${battery}${bat_pct_str}${C_RESET} ${C_DIM}·${C_RESET} ${C_DIM}${duration_str}${C_RESET}${diff_str}${streak_str}${compact_str}${model_str}"
+out="${callsign_str} ${ctx_bar} ${ctx_num_color}${ctx_pct_str}${C_RESET} ${C_DIM}·${C_RESET} ${bat_color}${battery}${bat_pct_str}${C_RESET} ${C_DIM}·${C_RESET} ${C_DIM}${duration_str}${C_RESET}${diff_str}${streak_str}${compact_str}${model_str}${effort_str}${fast_str}"
 printf '%b\n' "$out"

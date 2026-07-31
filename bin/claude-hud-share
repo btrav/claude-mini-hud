@@ -14,12 +14,12 @@ if [[ ! -f "$STATE_FILE" ]]; then
   exit 0
 fi
 
-IFS=$'\t' read -r ctx_pct rate_remaining duration_ms lines_added lines_removed streak ts model compact_count session_id < "$STATE_FILE"
+IFS=$'\t' read -r ctx_pct rate_remaining duration_ms lines_added lines_removed streak ts model compact_count session_id effort < "$STATE_FILE"
 
 ctx_pct=${ctx_pct:-0}; rate_remaining=${rate_remaining:-0}
 duration_ms=${duration_ms:-0}; lines_added=${lines_added:-0}
 lines_removed=${lines_removed:-0}; streak=${streak:-1}
-model=${model:-"claude"}
+model=${model:-"claude"}; effort=${effort:-""}
 
 # ── Flag parsing ──────────────────────────────────────────────────────────────
 mode="display"
@@ -81,9 +81,14 @@ card+="$(_row "time  ${dur}")\n"
 (( show_lines  )) && card+="$(_row "lines +${lines_added} -${lines_removed}")\n"
 (( show_streak )) && card+="$(_row "♨ ${streak} day streak")\n"
 
-# shorten model name for display
+# shorten model name for display, appending effort level when present
 model_short="${model}"
-[[ ${#model_short} -gt 28 ]] && model_short="${model_short:0:25}..."
+if [[ -n "$effort" ]]; then
+  [[ ${#model_short} -gt 20 ]] && model_short="${model_short:0:17}..."
+  model_short="${model_short} · ${effort}"
+else
+  [[ ${#model_short} -gt 28 ]] && model_short="${model_short:0:25}..."
+fi
 card+="$(_row "${model_short}")\n"
 
 card+="├${sep}┤\n"
@@ -98,7 +103,9 @@ case "$mode" in
     md+="⏱ ${dur}"
     (( show_lines )) && md+=" · +${lines_added} -${lines_removed}"
     (( show_streak )) && md+=" · ♨ ${streak}d streak"
-    md+="\n${model}\n\n"
+    md+="\n${model}"
+    [[ -n "$effort" ]] && md+=" · ${effort}"
+    md+="\n\n"
     md+="github.com/btrav/claude-mini-hud"
     printf '%b\n' "$md"
     ;;

@@ -44,9 +44,9 @@ Start a new Claude Code session. Done.
 ## what you're looking at
 
 ```
-  ✦CC✦  ▓▓▓▓▓▓░░░░  61%  ·  ▮▮▮▮▯  ·  23m  ·  +142 -38  ·  ♨5d  ·  ⟳2  ·  O4.8
-  ────  ─────────────────  ─────────  ─────  ───────────  ────     ──     ────
-  state    context bar       battery   time    code diff   streak  compacts model
+  ✦CC✦  ▓▓▓▓▓▓░░░░  61%  ·  ▮▮▮▮▯  ·  23m  ·  +142 -38  ·  ♨5d  ·  ⟳2  ·  O4.8  ·  ▴hi  ·  ↯
+  ────  ─────────────────  ─────────  ─────  ───────────  ────     ──     ────     ───    ─
+  state    context bar       battery   time    code diff   streak  compacts model  effort fast
 ```
 
 **Context bar.** Fills as the conversation grows. Green, then amber, then red as Claude's working memory gets tight. When it maxes out, Claude Code compacts. Use `/compact` to control it manually.
@@ -60,6 +60,10 @@ Start a new Claude Code session. Done.
 **Compaction counter.** Shows `⟳N` when Claude Code has auto-compacted the conversation to free up context. Useful signal for prompting style.
 
 **Model.** The active model, abbreviated to tier and version (`O4.8` = Opus 4.8, `S4.6` = Sonnet 4.6, `H4.5` = Haiku 4.5). Set `CLAUDE_HUD_MODEL=0` to hide it.
+
+**Effort.** The reasoning effort level: `▴lo`, `▴md`, `▴hi`, `▴xh`, `▴mx` (low / medium / high / xhigh / max). Tracks live `/effort` changes. Hidden when the model doesn't support the effort setting. Set `CLAUDE_HUD_EFFORT=0` to hide it.
+
+**Fast mode.** Shows `↯` when fast mode is on (`/fast`). Hidden otherwise. Set `CLAUDE_HUD_FAST=0` to hide it.
 
 **Callsign.** Reads session state at a glance:
 

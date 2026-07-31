@@ -51,7 +51,7 @@ model=${model:-""}
 ctx_pct=0; duration_ms=0; lines_added=null; lines_removed=null
 STATE_FILE="$HOME/.claude/hud-state.tsv"
 if [[ -f "$STATE_FILE" && -n "$session_id" ]]; then
-  IFS=$'\t' read -r s_ctx _ s_dur s_la s_lr _ _ _ _ s_sid < "$STATE_FILE" 2>/dev/null
+  IFS=$'\t' read -r s_ctx _ s_dur s_la s_lr _ _ _ _ s_sid _ < "$STATE_FILE" 2>/dev/null
   if [[ "${s_sid:-}" == "$session_id" ]]; then
     ctx_pct=${s_ctx:-0}
     duration_ms=${s_dur:-0}
