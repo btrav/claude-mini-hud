@@ -47,6 +47,8 @@ cd claude-mini-hud && git pull && ./install.sh
 
 `git pull` alone changes nothing: the scripts are copied into `~/.claude`, not linked. No restart needed. Open sessions pick up the new scripts on their next refresh. Reinstalling leaves `~/.claude/settings.json` untouched when it is already set up.
 
+**0.6.1:** The context bar turns amber at 60% and red at 80% (was 70% and 90%), since Claude Code now reports context against the auto-compact window and compacts at about 92%.
+
 **0.6.0:** Fixes a 2-3x token overcount and adds cache tokens to the report. Rows logged before 0.6.0 stay overcounted, so reports that cover them show a note until they age out.
 
 ---
@@ -59,7 +61,7 @@ cd claude-mini-hud && git pull && ./install.sh
   state    context bar       battery   time    code diff   streak  compacts model  effort fast
 ```
 
-**Context bar.** Fills as the conversation grows. Green, then amber, then red as Claude's working memory gets tight. When it maxes out, Claude Code compacts. Use `/compact` to control it manually.
+**Context bar.** Fills as the conversation grows, measured against your auto-compact window. On 1M-context models that window defaults to 400K tokens, so 100% means about 400K, not 1M. Amber from 60%, red from 80%. Claude Code auto-compacts at about 92%. Change the window with `/autocompact`, or compact early with `/compact`. Claude Code versions before 2.1.336 measured against the full window instead, so on those the bar reads lower.
 
 **Battery.** Your 5-hour rate limit window. Drains over time. Goes amber at 24% remaining, red at 10%. Shows time until reset when low (`~1h 20m`).
 

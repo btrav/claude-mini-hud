@@ -78,6 +78,7 @@ result=$(
         "EMPTY"
       else
         (any(.[]; has("cache_read") | not)) as $legacy |
+        (any(.[]; has("ctx_basis") | not)) as $old_ctx |
         group_by(.session_id) |
         map((max_by(._i)) as $last | {
           tokens_in:    ($last.tokens_in    | n),
@@ -110,6 +111,7 @@ result=$(
           "Models:     \(.models)"
         ]
         + (if $legacy then ["", "Note: includes rows logged before v0.6.0, which overcount tokens 2-3x."] else [] end)
+        + (if $old_ctx then ["", "Note: peak ctx in rows logged before v0.6.1 may be a share of the full window,", "not the auto-compact window, so it can read low."] else [] end)
         | join("\n")
       end
     ' "${files[@]}" 2>/dev/null
