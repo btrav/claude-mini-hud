@@ -128,6 +128,7 @@ jq -nc \
     lines_added:   $lines_added,
     lines_removed: $lines_removed,
     ctx_pct:       $ctx_pct,
+    ctx_basis:     "autocompact",
     duration_ms:   $duration_ms,
     model:         $model
   }' >> "$LOG" 2>/dev/null

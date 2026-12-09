@@ -89,6 +89,14 @@ out=$(run_status "$fixture")
 
 assert_contains "callsign critical" "$out" "!CC!"
 
+# ── Test 3b: threshold edges (amber from 60%, red from 80%) ─────────────────
+for pair in "59:✦CC✦" "60:◈CC◈" "79:◈CC◈" "80:!CC!"; do
+  pct=${pair%%:*}; want=${pair#*:}
+  fixture='{"context_window":{"used_percentage":'$pct'},"rate_limits":{"five_hour":{"used_percentage":5}},"cost":{"total_duration_ms":60000},"model":{"display_name":"Claude"}}'
+  out=$(run_status "$fixture")
+  assert_contains "callsign at ${pct}%" "$out" "$want"
+done
+
 # ── Test 4: Battery thresholds ───────────────────────────────────────────────
 # 1% used = 99% remaining = 5 bars
 fixture='{"context_window":{"used_percentage":10},"rate_limits":{"five_hour":{"used_percentage":1}},"cost":{"total_duration_ms":60000},"model":{"display_name":"Claude"}}'
@@ -246,6 +254,11 @@ assert_contains "report peak ctx stays max"      "$out" "Peak ctx:   90%"
 grep -v '"session_id":"B"' "$LOG" > "$LOG.tmp"; mv "$LOG.tmp" "$LOG"
 out=$(bash "$REPORT" --today 2>/dev/null)
 assert_not_contains "no pre-0.6 note on new rows" "$out" "before v0.6.0"
+assert_contains "old ctx note on rows without ctx_basis" "$out" "before v0.6.1"
+sed 's/"ctx_pct"/"ctx_basis":"autocompact","ctx_pct"/' "$LOG" > "$LOG.tmp"; mv "$LOG.tmp" "$LOG"
+rm -f "$LOG.1"
+out=$(bash "$REPORT" --today 2>/dev/null)
+assert_not_contains "no old ctx note on new rows" "$out" "before v0.6.1"
 rm -f "$LOG" "$LOG.1"
 
 # ── Stop hook fixtures ───────────────────────────────────────────────────────
@@ -279,6 +292,7 @@ assert_eq "hook dedupes input tokens"    "$(last_row .tokens_in)"    "16"
 assert_eq "hook dedupes output tokens"   "$(last_row .tokens_out)"   "121"
 assert_eq "hook logs cache reads"        "$(last_row .cache_read)"   "3000"
 assert_eq "hook logs cache writes"       "$(last_row .cache_create)" "50"
+assert_eq "hook logs ctx basis"          "$(last_row .ctx_basis)"    "autocompact"
 assert_eq "hook model from file order, spaces kept" "$(last_row .model)" "claude new model"
 
 # ── Test 13: two sessions don't overwrite each other's state ─────────────────

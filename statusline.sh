@@ -89,23 +89,25 @@ rate_remaining=$(( 100 - rate_used ))
 now=$(date +%s)
 
 # ── State-aware callsign ─────────────────────────────────────────────────────
-if   (( ctx_pct >= 90 || rate_remaining <= 5 )); then
+if   (( ctx_pct >= 80 || rate_remaining <= 5 )); then
   callsign_str="${C_HIGH}!CC!${C_RESET}"
-elif (( ctx_pct >= 70 )); then
+elif (( ctx_pct >= 60 )); then
   callsign_str="${C_MID}◈CC◈${C_RESET}"
 else
   callsign_str="${C_DIM}✦CC✦${C_RESET}"
 fi
 
 # ── Context bar with color cascade (10 segments, fills up) ───────────────────
-# Segments 1-6: C_LOW, 7-8: C_MID, 9-10: C_HIGH
+# used_percentage is measured against the auto-compact window (Claude Code
+# 2.1.336+), and auto-compact fires at about 92%, so red starts at 80%.
+# Segment i fills at i*10%. Segments 1-5: C_LOW, 6-7: C_MID, 8-10: C_HIGH
 ctx_filled=$(( ctx_pct * 10 / 100 ))
 ctx_bar=""
 for (( i=1; i<=10; i++ )); do
   if (( i <= ctx_filled )); then
     if   (( LAVA ));      then (( i % 2 == 1 )) && ctx_bar+="${C_LOW}▓${C_RESET}" || ctx_bar+="${C_MID}▓${C_RESET}"
-    elif (( i <= 6 )); then ctx_bar+="${C_LOW}▓${C_RESET}"
-    elif (( i <= 8 )); then ctx_bar+="${C_MID}▓${C_RESET}"
+    elif (( i <= 5 )); then ctx_bar+="${C_LOW}▓${C_RESET}"
+    elif (( i <= 7 )); then ctx_bar+="${C_MID}▓${C_RESET}"
     else                    ctx_bar+="${C_HIGH}▓${C_RESET}"
     fi
   else
@@ -115,8 +117,8 @@ done
 
 # Percentage label color matches cascade frontier
 if   (( LAVA ));               then ctx_num_color="$C_LOW"
-elif (( ctx_pct >= 90 )); then ctx_num_color="$C_HIGH"
-elif (( ctx_pct >= 70 )); then ctx_num_color="$C_MID"
+elif (( ctx_pct >= 80 )); then ctx_num_color="$C_HIGH"
+elif (( ctx_pct >= 60 )); then ctx_num_color="$C_MID"
 else                           ctx_num_color="$C_LOW"
 fi
 printf -v ctx_pct_str '%3d%%' "$ctx_pct"
