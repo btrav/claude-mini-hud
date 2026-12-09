@@ -33,6 +33,14 @@ for f in "${files[@]}"; do
   fi
 done
 
+# Per-session state. Only plain files directly inside, then the empty dir;
+# a symlinked dir is left alone rather than followed.
+STATE_DIR="$CLAUDE_DIR/hud-state"
+if [[ -d "$STATE_DIR" && ! -L "$STATE_DIR" ]]; then
+  find "$STATE_DIR" -maxdepth 1 -type f -delete
+  rmdir "$STATE_DIR" 2>/dev/null && echo "  Removed $STATE_DIR"
+fi
+
 # ── Patch settings.json ───────────────────────────────────────────────────────
 if [[ -f "$SETTINGS" ]]; then
   hook_cmd="$CLAUDE_DIR/hooks/log-usage.sh"
@@ -59,4 +67,4 @@ fi
 
 echo ""
 echo "Done. Usage log preserved at $HOME/.claude/usage-log.jsonl"
-echo "Remove it manually if you don't need it: rm ~/.claude/usage-log.jsonl"
+echo "Remove it manually if you don't need it: rm ~/.claude/usage-log.jsonl ~/.claude/usage-log.jsonl.1"

@@ -19,16 +19,21 @@ for arg in "$@"; do
       echo "  --today   Last 24 hours"
       echo "  --week    Last 7 days (default)"
       echo "  --month   Last 30 days"
-      echo "  --all     All time"
+      echo "  --all     Everything still in the log (it keeps the last 10,000-20,000 rows)"
       exit 0
       ;;
   esac
 done
 
 # ── Check log exists ──────────────────────────────────────────────────────────
-if [[ ! -f "$LOG" ]]; then
+# The Stop hook renames a full log to usage-log.jsonl.1, so read both, oldest
+# first.
+files=()
+[[ -f "$LOG.1" ]] && files+=("$LOG.1")
+[[ -f "$LOG"   ]] && files+=("$LOG")
+if (( ${#files[@]} == 0 )); then
   echo "No usage log at $LOG"
-  echo "Log data is recorded at the end of each Claude Code session."
+  echo "Log data is recorded after each Claude Code response."
   exit 0
 fi
 
@@ -46,11 +51,13 @@ BOLD='\033[1m'; DIM='\033[2m'; GREEN='\033[32m'; RESET='\033[0m'
 SEP="${DIM}─────────────────────────────${RESET}"
 
 # ── Aggregate ─────────────────────────────────────────────────────────────────
-# The Stop hook fires after every Claude response, not just once per session,
-# and writes cumulative tokens each time. Take per-session max before summing
-# so a 200-row session doesn't get counted 200x.
+# The Stop hook fires after every Claude response and writes the session's
+# running totals each time. Tokens come from each session's last row in file
+# order (ts has one-second resolution, so it can tie). Peak ctx stays a max:
+# the last row's ctx is low after a compaction. Lines that don't parse are
+# skipped instead of failing the whole report.
 result=$(
-  jq -rcs \
+  jq -rRn \
     --argjson since "$since" \
     '
       def fmt_dur(ms):
@@ -58,38 +65,54 @@ result=$(
         if   $m <= 0  then "<1m"
         elif $m >= 60 then "\($m/60|floor)h \($m%60)m"
         else "\($m)m" end;
-      map(select(.ts > $since)) |
+      def h:
+        if   . >= 1e9 then "\(. / 1e8 | floor | . / 10)B"
+        elif . >= 1e6 then "\(. / 1e5 | floor | . / 10)M"
+        elif . >= 1e3 then "\(. / 1e2 | floor | . / 10)K"
+        else "\(.)" end;
+      def n: if type == "number" then . else 0 end;
+      [inputs | fromjson? | objects] |
+      to_entries | map(.value + {_i: .key}) |
+      map(select((.ts | n) > $since)) |
       if length == 0 then
         "EMPTY"
       else
+        (any(.[]; has("cache_read") | not)) as $legacy |
         group_by(.session_id) |
-        map({
-          tokens_in:   (map(.tokens_in   // 0) | max),
-          tokens_out:  (map(.tokens_out  // 0) | max),
-          peak_ctx:    (map(.ctx_pct     // 0) | max),
-          duration_ms: (map(.duration_ms // 0) | max),
-          model:       ([.[] | .model // "" | select(. != "")] | last // "unknown")
+        map((max_by(._i)) as $last | {
+          tokens_in:    ($last.tokens_in    | n),
+          tokens_out:   ($last.tokens_out   | n),
+          cache_read:   ($last.cache_read   | n),
+          cache_create: ($last.cache_create | n),
+          peak_ctx:     (map(.ctx_pct     | n) | max),
+          duration_ms:  (map(.duration_ms | n) | max),
+          model:        ([.[] | .model // "" | strings | select(. != "")] | last // "unknown")
         }) |
         {
-          sessions:    length,
-          tokens_in:   (map(.tokens_in)   | add),
-          tokens_out:  (map(.tokens_out)  | add),
-          peak_ctx:    (map(.peak_ctx)    | max),
-          total_ms:    (map(.duration_ms) | add),
-          models:      ([.[] | .model | select(. != "" and . != "unknown")]
-                        | if length == 0 then ["unknown"] else . end
-                        | group_by(.) | map("\(.[0]) (\(length))") | join(", "))
+          sessions:     length,
+          tokens_in:    (map(.tokens_in)    | add),
+          tokens_out:   (map(.tokens_out)   | add),
+          cache_read:   (map(.cache_read)   | add),
+          cache_create: (map(.cache_create) | add),
+          peak_ctx:     (map(.peak_ctx)     | max),
+          total_ms:     (map(.duration_ms)  | add),
+          models:       ([.[] | .model | select(. != "" and . != "unknown")]
+                         | if length == 0 then ["unknown"] else . end
+                         | group_by(.) | map("\(.[0]) (\(length))") | join(", "))
         } |
+        (.tokens_in + .cache_read + .cache_create) as $all_in |
         [
           "Sessions:   \(.sessions)",
-          "Tokens in:  \(.tokens_in)",
-          "Tokens out: \(.tokens_out)",
+          "Tokens in:  \($all_in | h)  (\(.tokens_in | h) new · \(.cache_read | h) cache read · \(.cache_create | h) cache write)",
+          "Tokens out: \(.tokens_out | h)",
           "Peak ctx:   \(.peak_ctx)%",
           "Total time: \(fmt_dur(.total_ms))",
           "Models:     \(.models)"
-        ] | join("\n")
+        ]
+        + (if $legacy then ["", "Note: includes rows logged before v0.6.0, which overcount tokens 2-3x."] else [] end)
+        | join("\n")
       end
-    ' "$LOG" 2>/dev/null
+    ' "${files[@]}" 2>/dev/null
 )
 
 # ── Output ─────────────────────────────────────────────────────────────────────

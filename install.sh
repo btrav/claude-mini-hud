@@ -23,15 +23,23 @@ mkdir -p "$CLAUDE_DIR/hooks"
 mkdir -p "$CLAUDE_DIR/bin"
 
 # ── Copy scripts ──────────────────────────────────────────────────────────────
-cp "$SCRIPT_DIR/statusline.sh"          "$CLAUDE_DIR/statusline.sh"
-cp "$SCRIPT_DIR/hooks/log-usage.sh"     "$CLAUDE_DIR/hooks/log-usage.sh"
-cp "$SCRIPT_DIR/bin/claude-hud-report"  "$CLAUDE_DIR/bin/claude-hud-report"
-cp "$SCRIPT_DIR/bin/claude-hud-share"   "$CLAUDE_DIR/bin/claude-hud-share"
+# Copy to a temp name and rename into place. bash reads a script while it
+# runs it, so overwriting a hook or statusline that is mid-run in an open
+# session could make it execute part of the new file. A rename leaves the
+# running copy intact.
+install_script() {
+  local src="$1" dst="$2"
+  cp "$src" "$dst.new.$$"
+  chmod +x "$dst.new.$$"
+  mv -f "$dst.new.$$" "$dst"
+}
+install_script "$SCRIPT_DIR/statusline.sh"          "$CLAUDE_DIR/statusline.sh"
+install_script "$SCRIPT_DIR/hooks/log-usage.sh"     "$CLAUDE_DIR/hooks/log-usage.sh"
+install_script "$SCRIPT_DIR/bin/claude-hud-report"  "$CLAUDE_DIR/bin/claude-hud-report"
+install_script "$SCRIPT_DIR/bin/claude-hud-share"   "$CLAUDE_DIR/bin/claude-hud-share"
 
-chmod +x "$CLAUDE_DIR/statusline.sh"
-chmod +x "$CLAUDE_DIR/hooks/log-usage.sh"
-chmod +x "$CLAUDE_DIR/bin/claude-hud-report"
-chmod +x "$CLAUDE_DIR/bin/claude-hud-share"
+# Compaction state moved into ~/.claude/hud-state/ in v0.6.0.
+rm -f "$CLAUDE_DIR/hud-compact"
 
 echo "  Copied statusline.sh       → $CLAUDE_DIR/statusline.sh"
 echo "  Copied log-usage.sh        → $CLAUDE_DIR/hooks/log-usage.sh"
@@ -46,16 +54,21 @@ if [[ ! -f "$SETTINGS" ]]; then
   echo "{}" > "$SETTINGS"
 fi
 
+# statusLine is merged, not replaced, so extra keys such as padding survive.
+# The file is only written when the result differs from what is there, so a
+# reinstall over a working setup leaves settings.json untouched. When it does
+# change, the old file is kept as settings.json.bak, and the new content is
+# written through the existing file so its permissions and any symlink
+# (dotfiles setups) are kept.
+SETTINGS_TMP="${SETTINGS}.hud.$$"
 jq \
   --arg sl_cmd "$statusline_cmd" \
   --arg hook_cmd "$hook_cmd" \
   '
-    . + {
-      "statusLine": {
-        "type": "command",
-        "command": $sl_cmd
-      }
-    } |
+    .statusLine = (((.statusLine | objects) // {}) + {
+      "type": "command",
+      "command": $sl_cmd
+    }) |
     if ([.hooks.Stop // [] | .[] | .hooks // [] | .[] | select(.command == $hook_cmd)] | length) == 0 then
       .hooks.Stop = (
         (.hooks.Stop // []) +
@@ -68,9 +81,17 @@ jq \
       )
     else . end
   ' \
-  "$SETTINGS" > "${SETTINGS}.tmp" && mv "${SETTINGS}.tmp" "$SETTINGS"
+  "$SETTINGS" > "$SETTINGS_TMP"
 
-echo "  Patched $SETTINGS"
+if jq -e --slurpfile new "$SETTINGS_TMP" '. == $new[0]' "$SETTINGS" >/dev/null 2>&1; then
+  rm -f "$SETTINGS_TMP"
+  echo "  $SETTINGS already up to date, not changed"
+else
+  cp "$SETTINGS" "${SETTINGS}.bak"
+  cat "$SETTINGS_TMP" > "$SETTINGS"
+  rm -f "$SETTINGS_TMP"
+  echo "  Patched $SETTINGS (previous version saved as ${SETTINGS}.bak)"
+fi
 
 # ── Add ~/.claude/bin to PATH hint ────────────────────────────────────────────
 if [[ ":$PATH:" != *":$CLAUDE_DIR/bin:"* ]]; then

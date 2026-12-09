@@ -36,29 +36,52 @@ C_RESET='\033[0m'
 # Lava-lamp bypasses the standard cascade: bar alternates, other elements use fixed colors
 LAVA=0; [[ "$THEME" == "lava-lamp" ]] && LAVA=1
 
-# ── Extract all values in a single jq call ───────────────────────────────────
-IFS=$'\t' read -r ctx_pct rate_used duration_ms lines_added lines_removed rate_resets_at model_name session_id <<< "$(
-  echo "$input" | jq -r '[
-    (.context_window.used_percentage        // 0 | floor),
-    (.rate_limits.five_hour.used_percentage // 0 | floor),
-    (.cost.total_duration_ms                // 0 | floor),
-    (.cost.total_lines_added                // 0 | floor),
-    (.cost.total_lines_removed              // 0 | floor),
-    (.rate_limits.five_hour.resets_at       // 0 | if type == "number" then floor else 0 end),
-    (.model.display_name                    // ""),
-    (.session_id                            // "")
-  ] | @tsv' 2>/dev/null
-)"
-ctx_pct=${ctx_pct:-0}; rate_used=${rate_used:-0}; duration_ms=${duration_ms:-0}
-lines_added=${lines_added:-0}; lines_removed=${lines_removed:-0}
-rate_resets_at=${rate_resets_at:-0}; session_id=${session_id:-""}
+# Values from stdin and from state files end up in bash arithmetic, which
+# evaluates a variable's contents as an expression (a value like a[$(cmd)]
+# runs cmd). Anything that is not a plain non-negative integer is replaced.
+is_uint() { [[ $1 =~ ^[0-9]+$ ]]; }
 
-# Effort level is pulled separately: it can be absent (empty), and an empty
-# field inside the tab-delimited read above would collapse and shift columns.
-effort_level=$(echo "$input" | jq -r '.effort.level // ""' 2>/dev/null)
-effort_level=${effort_level:-""}
-fast_mode=$(echo "$input" | jq -r '.fast_mode // false' 2>/dev/null)
-fast_mode=${fast_mode:-false}
+# ── Extract all values in a single jq call ───────────────────────────────────
+# Fields are joined with \x1f, not tabs: tabs are whitespace to `read`, so an
+# empty field (no model name, no effort) would collapse and shift the columns.
+# Strings lose control characters so they can't break the state file's lines.
+IFS=$'\x1f' read -r ctx_pct rate_used duration_ms lines_added lines_removed rate_resets_at model_name session_id effort_level fast_mode <<< "$(
+  echo "$input" | jq -r '
+    def num(f): (try f catch null) | if type == "number" and . >= 0 then floor else 0 end;
+    def str(f): (try f catch null) | if type == "string" then (explode | map(select(. >= 32 and . != 127)) | implode) else "" end;
+    [
+      num(.context_window.used_percentage),
+      num(.rate_limits.five_hour.used_percentage),
+      num(.cost.total_duration_ms),
+      num(.cost.total_lines_added),
+      num(.cost.total_lines_removed),
+      num(.rate_limits.five_hour.resets_at),
+      str(.model.display_name),
+      str(.session_id),
+      str(.effort.level),
+      ((try .fast_mode catch null) == true)
+    ] | map(tostring) | join("\u001f")' 2>/dev/null
+)"
+is_uint "$ctx_pct"        || ctx_pct=0
+is_uint "$rate_used"      || rate_used=0
+is_uint "$duration_ms"    || duration_ms=0
+is_uint "$lines_added"    || lines_added=0
+is_uint "$lines_removed"  || lines_removed=0
+is_uint "$rate_resets_at" || rate_resets_at=0
+model_name=${model_name:-""}; session_id=${session_id:-""}
+effort_level=${effort_level:-""}; fast_mode=${fast_mode:-false}
+
+# ── Per-session state file ───────────────────────────────────────────────────
+# Each session keeps its own copy of the state line so concurrent sessions
+# don't overwrite each other. The id must match SID_RE before it goes into a
+# path; otherwise per-session state is skipped entirely.
+STATE_DIR="$HOME/.claude/hud-state"
+SID_RE='^[A-Za-z0-9-]{1,64}$'
+sess_file=""
+if [[ $session_id =~ $SID_RE ]]; then
+  [[ -d "$STATE_DIR" ]] || mkdir -m 700 -p "$STATE_DIR" 2>/dev/null
+  [[ -d "$STATE_DIR" && ! -L "$STATE_DIR" ]] && sess_file="$STATE_DIR/$session_id.tsv"
+fi
 
 # ── Derived values ───────────────────────────────────────────────────────────
 rate_remaining=$(( 100 - rate_used ))
@@ -160,7 +183,7 @@ yesterday=$(date -v-1d +%Y-%m-%d 2>/dev/null || date -d "yesterday" +%Y-%m-%d 2>
 
 if [[ -f "$STREAK_FILE" ]]; then
   read -r s_date s_count < "$STREAK_FILE" 2>/dev/null
-  s_count=${s_count:-0}
+  is_uint "$s_count" || s_count=0
   if   [[ "$s_date" == "$today"     ]]; then : # same day, no change
   elif [[ "$s_date" == "$yesterday" ]]; then
     s_count=$(( s_count + 1 ))
@@ -178,21 +201,23 @@ streak_str=""
 (( s_count > 1 )) && streak_str=" ${C_DIM}·${C_RESET} ${C_DIM}♨${s_count}d${C_RESET}"
 
 # ── Compaction counter ────────────────────────────────────────────────────────
-# Detects ctx_pct dropping 30+ points within an active session. Gaps longer
-# than 5 minutes are treated as a new session to avoid false triggers.
-COMPACT_FILE="$HOME/.claude/hud-compact"
+# Detects ctx_pct dropping 30+ points since this session's previous render,
+# read from its own state file (ctx is column 1, compact count column 9).
+# Comparing only against the same session means another open window with a
+# different context level can't trigger a false count. No session id, no count.
 compact_count=0
-if [[ -f "$COMPACT_FILE" ]]; then
-  read -r prev_ctx prev_count prev_ts < "$COMPACT_FILE" 2>/dev/null
-  prev_ctx=${prev_ctx:-0}; prev_count=${prev_count:-0}; prev_ts=${prev_ts:-0}
-  if (( now - prev_ts < 300 )); then
-    compact_count=$prev_count
-    if (( prev_ctx - ctx_pct >= 30 && prev_ctx > 0 )); then
-      compact_count=$(( prev_count + 1 ))
-    fi
+if [[ -n "$sess_file" && -f "$sess_file" ]]; then
+  prev_line=""
+  read -r prev_line < "$sess_file" 2>/dev/null
+  prev_line=${prev_line//$'\t'/$'\x1f'}
+  IFS=$'\x1f' read -r prev_ctx _ _ _ _ _ _ _ prev_count _ <<< "$prev_line"
+  is_uint "$prev_ctx"   || prev_ctx=0
+  is_uint "$prev_count" || prev_count=0
+  compact_count=$prev_count
+  if (( prev_ctx - ctx_pct >= 30 )); then
+    compact_count=$(( prev_count + 1 ))
   fi
 fi
-printf '%s %d %s\n' "$ctx_pct" "$compact_count" "$now" > "$COMPACT_FILE" 2>/dev/null
 
 compact_str=""
 (( compact_count > 0 )) && compact_str=" ${C_DIM}·${C_RESET} ${C_DIM}⟳${compact_count}${C_RESET}"
@@ -239,11 +264,18 @@ if [[ "${CLAUDE_HUD_FAST:-1}" == "1" && "$fast_mode" == "true" ]]; then
 fi
 
 # ── Cache state for claude-hud-share and Stop hook ───────────────────────────
-printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+# Same 11 columns in both files. The per-session file is written to a temp
+# name and renamed so the Stop hook never reads it half-written. The global
+# file is the most recent render from any session, for claude-hud-share.
+printf -v state_line '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s' \
   "$ctx_pct" "$rate_remaining" "$duration_ms" \
   "$lines_added" "$lines_removed" "$s_count" \
-  "$now" "${model_name}" "$compact_count" "$session_id" "$effort_level" \
-  > "$HOME/.claude/hud-state.tsv" 2>/dev/null
+  "$now" "${model_name}" "$compact_count" "$session_id" "$effort_level"
+if [[ -n "$sess_file" ]]; then
+  printf '%s\n' "$state_line" > "$sess_file.$$.tmp" 2>/dev/null &&
+    mv -f "$sess_file.$$.tmp" "$sess_file" 2>/dev/null
+fi
+printf '%s\n' "$state_line" > "$HOME/.claude/hud-state.tsv" 2>/dev/null
 
 # ── Rate limit notification ──────────────────────────────────────────────────
 # Fires once per threshold crossing. Set CLAUDE_HUD_NOTIFY=0 to disable.
@@ -252,6 +284,8 @@ if [[ "${CLAUDE_HUD_NOTIFY:-1}" == "1" ]]; then
   notify_threshold=${CLAUDE_HUD_NOTIFY_PCT:-10}
   notified_already=0
   [[ -f "$NOTIFY_FILE" ]] && read -r notified_already < "$NOTIFY_FILE" 2>/dev/null
+  is_uint "$notified_already" || notified_already=0
+  is_uint "$notify_threshold" || notify_threshold=10
   if (( rate_remaining <= notify_threshold && notified_already == 0 )); then
     echo 1 > "$NOTIFY_FILE" 2>/dev/null
     if [[ "$(uname)" == "Darwin" ]]; then
