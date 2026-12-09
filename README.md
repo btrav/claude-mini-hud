@@ -39,6 +39,16 @@ echo 'export PATH="$HOME/.claude/bin:$PATH"' >> ~/.zshrc && source ~/.zshrc
 
 Start a new Claude Code session. Done.
 
+### upgrading
+
+```bash
+cd claude-mini-hud && git pull && ./install.sh
+```
+
+`git pull` alone changes nothing: the scripts are copied into `~/.claude`, not linked. No restart needed. Open sessions pick up the new scripts on their next refresh. Reinstalling leaves `~/.claude/settings.json` untouched when it is already set up.
+
+**0.6.0:** Fixes a 2-3x token overcount and adds cache tokens to the report. Rows logged before 0.6.0 stay overcounted, so reports that cover them show a note until they age out.
+
 ---
 
 ## what you're looking at
@@ -128,6 +138,8 @@ claude-hud-share
   └──────────────────────────────────┘
 ```
 
+The card shows your most recently active session: whichever window refreshed its status line last.
+
 `claude-hud-share --copy` copies plain-text to clipboard. `claude-hud-share --markdown` outputs a formatted block for Twitter, LinkedIn, or Slack.
 
 ---
@@ -156,12 +168,14 @@ claude-hud-report --all
   ✦CC✦  claude-mini-hud · Last 7 days
   ─────────────────────────────
   Sessions:   12
-  Tokens in:  145230
-  Tokens out: 48910
+  Tokens in:  41.1M  (1.4K new · 39.8M cache read · 1.3M cache write)
+  Tokens out: 48.9K
   Peak ctx:   89%
   Models:     claude-opus-4-8 (11), claude-sonnet-4-6 (1)
   ─────────────────────────────
 ```
+
+"New" is input sent without caching. "Cache read" is context re-read from the prompt cache each turn. It is usually most of the total and is billed at a fraction of the new-input rate. `--all` covers what is still in the log: once the log passes 10,000 rows it moves to `usage-log.jsonl.1`, so 10,000 to 20,000 rows are kept.
 
 ---
 

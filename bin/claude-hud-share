@@ -14,12 +14,26 @@ if [[ ! -f "$STATE_FILE" ]]; then
   exit 0
 fi
 
-IFS=$'\t' read -r ctx_pct rate_remaining duration_ms lines_added lines_removed streak ts model compact_count session_id effort < "$STATE_FILE"
+# Shows the most recently rendered session. Tabs become \x1f before splitting
+# so an empty field doesn't shift the columns after it.
+state_line=""
+read -r state_line < "$STATE_FILE"
+state_line=${state_line//$'\t'/$'\x1f'}
+IFS=$'\x1f' read -r ctx_pct rate_remaining duration_ms lines_added lines_removed streak ts model compact_count session_id effort <<< "$state_line"
 
-ctx_pct=${ctx_pct:-0}; rate_remaining=${rate_remaining:-0}
-duration_ms=${duration_ms:-0}; lines_added=${lines_added:-0}
-lines_removed=${lines_removed:-0}; streak=${streak:-1}
+# These values feed bash arithmetic, which would evaluate anything else in
+# the file as an expression. Keep only plain non-negative integers.
+is_uint() { [[ $1 =~ ^[0-9]+$ ]]; }
+is_uint "$ctx_pct"        || ctx_pct=0
+is_uint "$rate_remaining" || rate_remaining=0
+is_uint "$duration_ms"    || duration_ms=0
+is_uint "$lines_added"    || lines_added=0
+is_uint "$lines_removed"  || lines_removed=0
+is_uint "$streak"         || streak=1
 model=${model:-"claude"}; effort=${effort:-""}
+# model and effort go through printf %b below; drop backslashes so they
+# can't smuggle escape sequences into the terminal.
+model=${model//\\/}; effort=${effort//\\/}
 
 # ── Flag parsing ──────────────────────────────────────────────────────────────
 mode="display"
