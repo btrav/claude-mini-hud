@@ -18,6 +18,17 @@ if ! command -v jq &>/dev/null; then
   exit 1
 fi
 
+# ── Plugin install already present? ──────────────────────────────────────────
+# Installed as the mini-hud plugin, the HUD updates through Claude Code. This
+# script would point the status line at copies that never update.
+PLUGINS_FILE="$CLAUDE_DIR/plugins/installed_plugins.json"
+if [[ -f "$PLUGINS_FILE" ]] && jq -e '(.plugins // {}) | keys | any(startswith("mini-hud@"))' "$PLUGINS_FILE" >/dev/null 2>&1; then
+  echo "claude-mini-hud is installed as the mini-hud plugin, so install.sh stopped."
+  echo "  To update the plugin: claude plugin update mini-hud@mini-hud"
+  echo "  To switch to install.sh: run /mini-hud:setup remove, then /plugin uninstall mini-hud@mini-hud"
+  exit 1
+fi
+
 # ── Create dirs ───────────────────────────────────────────────────────────────
 mkdir -p "$CLAUDE_DIR/hooks"
 mkdir -p "$CLAUDE_DIR/bin"
@@ -35,8 +46,8 @@ install_script() {
 }
 install_script "$SCRIPT_DIR/statusline.sh"          "$CLAUDE_DIR/statusline.sh"
 install_script "$SCRIPT_DIR/hooks/log-usage.sh"     "$CLAUDE_DIR/hooks/log-usage.sh"
-install_script "$SCRIPT_DIR/bin/claude-hud-report"  "$CLAUDE_DIR/bin/claude-hud-report"
-install_script "$SCRIPT_DIR/bin/claude-hud-share"   "$CLAUDE_DIR/bin/claude-hud-share"
+install_script "$SCRIPT_DIR/scripts/claude-hud-report"  "$CLAUDE_DIR/bin/claude-hud-report"
+install_script "$SCRIPT_DIR/scripts/claude-hud-share"   "$CLAUDE_DIR/bin/claude-hud-share"
 
 # Compaction state moved into ~/.claude/hud-state/ in v0.6.0.
 rm -f "$CLAUDE_DIR/hud-compact"
@@ -106,5 +117,5 @@ if [[ ":$PATH:" != *":$CLAUDE_DIR/bin:"* ]]; then
 fi
 
 echo ""
-echo "Done. Start a new Claude Code session to see your HUD."
+echo "Done. The HUD appears on the next status line refresh."
 echo "Run 'claude-hud-report' for a usage summary."

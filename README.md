@@ -27,25 +27,46 @@ A live HUD for [Claude Code](https://claude.ai/code) that shows context window f
 
 ## install
 
+### as a plugin (recommended)
+
+In Claude Code:
+
+```
+/plugin marketplace add btrav/claude-mini-hud
+/plugin install mini-hud@mini-hud
+/reload-plugins
+/mini-hud:setup
+```
+
+The plugin brings the usage-logging hook. Plugins can't set the status line themselves, so `/mini-hud:setup` adds one `statusLine` entry to `~/.claude/settings.json` (the old file is kept as `settings.json.bak`). It points at a small launcher in `~/.claude/claude-mini-hud/` that always runs the installed version, so you only run setup once. The plugin is called `mini-hud` because plugin names can't start with `claude-`.
+
+To update: `claude plugin update mini-hud@mini-hud`, or turn on auto-update for the `mini-hud` marketplace under `/plugin` > Marketplaces.
+
+To uninstall: `/mini-hud:setup remove`, then `/plugin uninstall mini-hud@mini-hud`.
+
+Coming from `install.sh`? Run the steps above. Setup removes the old Stop hook from `settings.json` so turns aren't logged twice, and tells you which old files you can delete.
+
+### with install.sh
+
 ```bash
 git clone https://github.com/btrav/claude-mini-hud.git && cd claude-mini-hud && ./install.sh
 ```
 
-Add CLI tools to your PATH:
+Either way, to run `claude-hud-report` in your terminal, add the CLI tools to your PATH:
 
 ```bash
 echo 'export PATH="$HOME/.claude/bin:$PATH"' >> ~/.zshrc && source ~/.zshrc
 ```
 
-Start a new Claude Code session. Done.
-
-### upgrading
+### upgrading an install.sh setup
 
 ```bash
 cd claude-mini-hud && git pull && ./install.sh
 ```
 
-`git pull` alone changes nothing: the scripts are copied into `~/.claude`, not linked. No restart needed. Open sessions pick up the new scripts on their next refresh. Reinstalling leaves `~/.claude/settings.json` untouched when it is already set up.
+`git pull` alone changes nothing: the scripts are copied into `~/.claude`, not linked. No restart needed. Open sessions pick up the new scripts on their next refresh. Reinstalling leaves `~/.claude/settings.json` untouched when it is already set up. If the plugin is installed, `install.sh` stops and tells you how to update the plugin instead.
+
+**0.7.0:** Installs as a Claude Code plugin (`mini-hud`). `install.sh` still works. The report and share commands moved from `bin/` to `scripts/` in the repo; their installed location, `~/.claude/bin`, is unchanged.
 
 **0.6.1:** The context bar turns amber at 60% and red at 80% (was 70% and 90%), since Claude Code now reports context against the auto-compact window and compacts at about 92%.
 
@@ -199,7 +220,7 @@ The status line runs after every Claude response, not during. It reads a JSON pa
 
 1. Copy `statusline.sh` → `~/.claude/statusline.sh` (executable)
 2. Copy `hooks/log-usage.sh` → `~/.claude/hooks/log-usage.sh` (executable)
-3. Copy `bin/claude-hud-report` and `bin/claude-hud-share` → `~/.claude/bin/` (executable)
+3. Copy `scripts/claude-hud-report` and `scripts/claude-hud-share` → `~/.claude/bin/` (executable)
 4. Add to `~/.claude/settings.json`:
 
 ```json
