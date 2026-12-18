@@ -1,0 +1,12 @@
+{
+  "name": "mini-hud",
+  "description": "mini-hud (claude-mini-hud), updated with each release.",
+  "owner": { "name": "btrav" },
+  "plugins": [
+    {
+      "name": "mini-hud",
+      "source": "./",
+      "description": "A one-line HUD for Claude Code: context, rate limits, session time, streak and compactions, plus a local usage log."
+    }
+  ]
+}

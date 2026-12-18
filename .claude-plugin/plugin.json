@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
+  "name": "mini-hud",
+  "description": "A one-line HUD for Claude Code: context, rate limits, session time, streak and compactions, plus a local usage log.",
+  "version": "0.7.0",
+  "author": { "name": "btrav", "url": "https://github.com/btrav" },
+  "homepage": "https://github.com/btrav/claude-mini-hud",
+  "repository": "https://github.com/btrav/claude-mini-hud",
+  "license": "MIT"
+}

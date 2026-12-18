@@ -202,7 +202,7 @@ assert_contains "state file persists session_id" "$state" "abc-123"
 # ── Test 10: claude-hud-report aggregates per-session, not per-row ───────────
 # Simulates the real bug: Stop hook fires N times per session with cumulative
 # token counts. Summing all rows would over-count; max-per-session is correct.
-REPORT="$SCRIPT_DIR/bin/claude-hud-report"
+REPORT="$SCRIPT_DIR/scripts/claude-hud-report"
 LOG="$HOME/.claude/usage-log.jsonl"
 now_ts=$(date +%s)
 
@@ -350,7 +350,7 @@ echo "$(mk inj-1 50)" | CLAUDE_HUD_NOTIFY=1 bash "$STATUS" >/dev/null 2>&1 || tr
 cp "$TEST_HOME/inj-state.tsv" "$STATE_DIR/inj-1.tsv"
 cp "$TEST_HOME/inj-state.tsv" "$HOME/.claude/hud-state.tsv"
 run_hook "inj-1" "$FX/t1.jsonl"
-bash "$SCRIPT_DIR/bin/claude-hud-share" >/dev/null 2>&1 || true
+bash "$SCRIPT_DIR/scripts/claude-hud-share" >/dev/null 2>&1 || true
 if [[ -e "$MARK" ]]; then ran=yes; else ran=no; fi
 assert_eq "injected state values are not executed" "$ran" "no"
 assert_eq "hook logs injected ctx as 0" "$(last_row .ctx_pct)" "0"
@@ -402,6 +402,66 @@ assert_contains "reinstall reports settings unchanged" "$out" "already up to dat
 assert_eq "reinstall does not rewrite settings" "$(cksum < "$REAL_SETTINGS")" "$before"
 hooks=$(jq '[.hooks.Stop[].hooks[] | select(.command | endswith("log-usage.sh"))] | length' "$SETTINGS")
 assert_eq "reinstall does not duplicate Stop hook" "$hooks" "1"
+
+# ── Test 20: plugin manifests ────────────────────────────────────────────────
+assert_eq "plugin version matches VERSION" "$(jq -r .version "$SCRIPT_DIR/.claude-plugin/plugin.json")" "$(cat "$SCRIPT_DIR/VERSION")"
+assert_eq "marketplace lists mini-hud" "$(jq -r '.plugins[0].name' "$SCRIPT_DIR/.claude-plugin/marketplace.json")" "mini-hud"
+assert_eq "plugin Stop hook uses plugin root" "$(jq -r '.hooks.Stop[0].hooks[0].command' "$SCRIPT_DIR/hooks/hooks.json")" '"${CLAUDE_PLUGIN_ROOT}/hooks/log-usage.sh"'
+
+# ── Test 21: plugin setup points the status line at the launcher ─────────────
+# Settings still hold install.sh's entries from test 19, plus another Stop hook.
+jq '.hooks.Stop += [{"hooks":[{"type":"command","command":"other-hook"}]}]' "$SETTINGS" > "$TEST_HOME/s.tmp" && cat "$TEST_HOME/s.tmp" > "$SETTINGS"
+SETUP="$SCRIPT_DIR/plugin/setup.sh"
+HUD_DIR="$HOME/.claude/claude-mini-hud"
+bash "$SETUP" "$SCRIPT_DIR" >/dev/null 2>&1 || true
+assert_eq "setup sets statusLine to launcher" "$(jq -r .statusLine.command "$SETTINGS")" "\"$HUD_DIR/run\" statusline.sh"
+assert_eq "setup keeps statusLine extras" "$(jq -r .statusLine.padding "$SETTINGS")" "2"
+assert_eq "setup drops install.sh Stop hook" "$(jq '[.hooks.Stop[].hooks[] | select(.command | endswith("hooks/log-usage.sh"))] | length' "$SETTINGS")" "0"
+assert_eq "setup keeps other Stop hooks" "$(jq -r '[.hooks.Stop[].hooks[].command] | join(",")' "$SETTINGS")" "other-hook"
+assert_eq "setup keeps settings symlink" "$([[ -L "$SETTINGS" ]] && echo kept)" "kept"
+assert_eq "setup records plugin root" "$(cat "$HUD_DIR/plugin-root")" "$SCRIPT_DIR"
+assert_eq "setup launcher is executable" "$([[ -x "$HUD_DIR/run" ]] && echo yes)" "yes"
+out=$(bash "$SETUP" "$SCRIPT_DIR" 2>&1 || true)
+assert_contains "setup again leaves settings alone" "$out" "already up to date"
+out=$(bash "$SETUP" "/nonexistent" 2>&1 || true)
+assert_contains "setup refuses a bad plugin root" "$out" "plugin files not found"
+
+# ── Test 22: launcher renders, falls back, and runs nothing else ─────────────
+fixture='{"context_window":{"used_percentage":25},"rate_limits":{"five_hour":{"used_percentage":10}},"cost":{"total_duration_ms":60000},"model":{"display_name":"Claude"}}'
+out=$(echo "$fixture" | "$HUD_DIR/run" statusline.sh 2>/dev/null)
+assert_contains "launcher renders the HUD" "$out" "25%"
+CACHE="$HOME/.claude/plugins/cache/mini-hud/mini-hud/0.7.0"
+mkdir -p "$CACHE" && cp -R "$SCRIPT_DIR/statusline.sh" "$SCRIPT_DIR/scripts" "$CACHE/"
+echo "$TEST_HOME/gone" > "$HUD_DIR/plugin-root"
+out=$(echo "$fixture" | "$HUD_DIR/run" statusline.sh 2>/dev/null)
+assert_contains "launcher falls back to installed version" "$out" "25%"
+out=$("$HUD_DIR/run" ../../etc/passwd 2>&1; echo "exit=$?")
+assert_eq "launcher ignores other scripts" "$out" "exit=0"
+out=$("$HOME/.claude/bin/claude-hud-report" --today 2>&1 || true)
+assert_contains "report wrapper runs through launcher" "$out" "No usage log"
+
+# ── Test 23: plugin hook follows updates and avoids double logging ───────────
+rm -f "$LOG"
+printf '{"session_id":"p-1","transcript_path":"%s"}' "$FX/t1.jsonl" | CLAUDE_PLUGIN_ROOT="$CACHE" bash "$HOOK" 2>/dev/null
+assert_eq "plugin hook records current version folder" "$(cat "$HUD_DIR/plugin-root")" "$CACHE"
+assert_eq "plugin hook logs a row" "$(wc -l < "$LOG" | tr -d ' ')" "1"
+jq --arg h "$HOME/.claude/hooks/log-usage.sh" '.hooks.Stop += [{"hooks":[{"type":"command","command":$h}]}]' "$SETTINGS" > "$TEST_HOME/s.tmp" && cat "$TEST_HOME/s.tmp" > "$SETTINGS"
+printf '{"session_id":"p-1","transcript_path":"%s"}' "$FX/t1.jsonl" | CLAUDE_PLUGIN_ROOT="$CACHE" bash "$HOOK" 2>/dev/null
+assert_eq "plugin hook defers to install.sh hook" "$(wc -l < "$LOG" | tr -d ' ')" "1"
+
+# ── Test 24: install.sh stops when the plugin is installed ───────────────────
+mkdir -p "$HOME/.claude/plugins"
+echo '{"version":2,"plugins":{"mini-hud@mini-hud":[{"scope":"user"}]}}' > "$HOME/.claude/plugins/installed_plugins.json"
+before=$(cksum < "$REAL_SETTINGS")
+out=$(bash "$SCRIPT_DIR/install.sh" 2>&1 || true)
+assert_contains "install.sh points plugin users to update" "$out" "installed as the mini-hud plugin"
+assert_eq "install.sh leaves settings alone with plugin" "$(cksum < "$REAL_SETTINGS")" "$before"
+
+# ── Test 25: setup --remove undoes setup ─────────────────────────────────────
+bash "$SETUP" "$SCRIPT_DIR" --remove >/dev/null 2>&1 || true
+assert_eq "remove drops launcher statusLine" "$(jq -r '.statusLine // "none"' "$SETTINGS")" "none"
+assert_eq "remove deletes launcher dir" "$([[ -e "$HUD_DIR" ]] && echo present || echo gone)" "gone"
+assert_eq "remove deletes wrappers" "$([[ -e "$HOME/.claude/bin/claude-hud-report" ]] && echo present || echo gone)" "gone"
 
 # ── Results ──────────────────────────────────────────────────────────────────
 echo ""

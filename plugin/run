@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# claude-mini-hud launcher, used when installed as a Claude Code plugin.
+# /mini-hud:setup copies this file to ~/.claude/claude-mini-hud/run and
+# points the status line at it.
+#
+# Plugin files live in a folder named after the version, and that folder
+# changes on every update, so settings.json can't point at it directly. The
+# Stop hook records the current folder in plugin-root. If that folder is gone,
+# the newest installed version is used. Silent on failure: this runs on every
+# status line refresh.
+
+rel="${1:-}"
+shift 2>/dev/null
+case "$rel" in
+  statusline.sh|scripts/claude-hud-report|scripts/claude-hud-share) ;;
+  *) exit 0 ;;
+esac
+
+root=""
+pointer="$HOME/.claude/claude-mini-hud/plugin-root"
+[[ -r "$pointer" ]] && IFS= read -r root < "$pointer"
+
+if [[ -z "$root" || ! -f "$root/$rel" ]]; then
+  root=""
+  for d in "$HOME"/.claude/plugins/cache/*/mini-hud/*/; do
+    [[ -f "$d$rel" ]] || continue
+    if [[ -z "$root" || "$d$rel" -nt "$root/$rel" ]]; then root="${d%/}"; fi
+  done
+fi
+
+[[ -n "$root" ]] || exit 0
+exec bash "$root/$rel" "$@"

@@ -25,6 +25,26 @@ input=$(cat 2>/dev/null)
 [[ -z "$input" ]] && exit 0
 echo "$input" | jq -e . >/dev/null 2>&1 || exit 0
 
+# ── Plugin install ───────────────────────────────────────────────────────────
+# When run as a plugin hook, record which version folder is current so the
+# status line launcher follows updates. If install.sh's own Stop hook is also
+# in settings.json, let that one log, so a turn isn't logged twice.
+if [[ -n "${CLAUDE_PLUGIN_ROOT:-}" && -f "$CLAUDE_PLUGIN_ROOT/statusline.sh" ]]; then
+  settings="$HOME/.claude/settings.json"
+  if [[ -f "$settings" ]] && grep -qF "$HOME/.claude/hooks/log-usage.sh" "$settings" 2>/dev/null; then
+    exit 0
+  fi
+  hud_dir="$HOME/.claude/claude-mini-hud"
+  if [[ -d "$hud_dir" && ! -L "$hud_dir" ]]; then
+    current=""
+    [[ -r "$hud_dir/plugin-root" ]] && IFS= read -r current < "$hud_dir/plugin-root"
+    if [[ "$current" != "$CLAUDE_PLUGIN_ROOT" ]]; then
+      printf '%s\n' "$CLAUDE_PLUGIN_ROOT" > "$hud_dir/plugin-root.$$" 2>/dev/null \
+        && mv -f "$hud_dir/plugin-root.$$" "$hud_dir/plugin-root" 2>/dev/null
+    fi
+  fi
+fi
+
 # ── Debug mode ───────────────────────────────────────────────────────────────
 if [[ "${CLAUDE_HUD_DEBUG:-0}" == "1" ]]; then
   jq -c --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '. + {_debug_ts: $ts}' <<< "$input" >> "$DEBUG_LOG" 2>/dev/null
